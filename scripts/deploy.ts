@@ -5,7 +5,7 @@ async function sleep(ms: number) {
 }
 
 const WITH_CHILDS = true;
-const EXISTING_FACTORY_ADDRESS = "0x3a8003b5406e1e39ea1ce027cd563e02f121f4d1";
+const EXISTING_FACTORY_ADDRESS = "";
 const CHILD_HEIR = "0xdb4ce33fbd72aa160be47bc382e53038ad75afdd";
 const LEGACY_HEIR_ACCESS_TIME = 1798761600;
 

@@ -6,7 +6,7 @@
 - Flow 9 was clarified because the original text said the heir withdraws funds after `iamAlive`, but did not say that the owner topped up funds first.
 - Flows 10 and 21 were near-duplicates, so they are merged into one stronger heir-change flow.
 - Flows 15 and 25 were near-duplicates, so they are merged into one execute-before-time flow.
-- The final list keeps 79 distinct flows.
+- The final list keeps 99 distinct flows.
 
 ## Legacy Flows
 
@@ -167,6 +167,46 @@
 78. Owner creates `Legacy`, owner tries to top up native ETH with a wrong `msg.value`, and the call fails with `invalid native amount`.
 
 79. Owner creates `Legacy`, deposits native funds into an external project and receives an NFT position, transfers the NFT to `Legacy`, time passes, and heir uses the NFT through `Legacy` to redeem underlying funds plus rewards to the heir address.
+
+80. Owner creates `Legacy`, safely transfers one ERC721 NFT to `Legacy`, time passes, and heir uses `execute` to transfer the ERC721 NFT from `Legacy` to the heir address.
+
+81. Owner creates `Legacy`, safely transfers one ERC721 NFT to `Legacy`, and owner uses `execute` before heir access time to transfer the ERC721 NFT back to the owner.
+
+82. Owner creates `Legacy`, safely transfers one ERC721 NFT to `Legacy`, heir tries to use `execute` before heir access time to transfer the NFT, and the call fails.
+
+83. Owner creates `Legacy`, safely transfers one ERC721 NFT to `Legacy`, owner changes heir before access time, old heir cannot move the NFT after time, and new heir uses `execute` to transfer the NFT.
+
+84. Owner creates `Legacy`, receives two ERC721 NFTs from the same collection, time passes, and heir uses `execute` twice to transfer both NFTs to the heir address.
+
+85. Owner creates `Legacy`, receives ERC721 NFTs from two different collections, time passes, and heir uses `execute` to transfer each NFT collection item separately.
+
+86. Owner creates `Legacy`, receives an ERC721 NFT directly by safe transfer from a third party, time passes, and heir uses `execute` to transfer the NFT to the heir address.
+
+87. Owner creates `Legacy`, receives an ERC721 NFT, owner calls `iamAlive`, heir cannot move the NFT at the old access time, and heir can move it only after the extended access time.
+
+88. Owner creates `Legacy`, receives an ERC721 NFT, owner transfers ownership to a new owner, and the new owner uses `execute` before heir access time to transfer the NFT.
+
+89. Owner creates `Legacy`, receives an ERC721 NFT, owner renounces ownership, heir cannot move the NFT before access time, and heir uses `execute` after access time to transfer the NFT.
+
+90. Owner creates `Legacy`, safely transfers one ERC1155 token id amount to `Legacy`, time passes, and heir uses `execute` to transfer that ERC1155 amount to the heir address.
+
+91. Owner creates `Legacy`, safely transfers one ERC1155 token id amount to `Legacy`, and owner uses `execute` before heir access time to transfer that ERC1155 amount back to the owner.
+
+92. Owner creates `Legacy`, safely transfers one ERC1155 token id amount to `Legacy`, heir tries to use `execute` before heir access time to transfer the ERC1155 token, and the call fails.
+
+93. Owner creates `Legacy`, safely batch transfers multiple ERC1155 token ids to `Legacy`, time passes, and heir uses `execute` to batch transfer all received ids to the heir address.
+
+94. Owner creates `Legacy`, safely transfers ERC1155 token ids from two different collections to `Legacy`, time passes, and heir uses `execute` to transfer each collection separately.
+
+95. Owner creates `Legacy`, receives an ERC1155 token from a third party by safe transfer, time passes, and heir uses `execute` to transfer the token to the heir address.
+
+96. Owner creates `Legacy`, receives an ERC1155 batch transfer from a third party, time passes, and heir uses `execute` to batch transfer the tokens to the heir address.
+
+97. Owner creates `Legacy`, receives an ERC1155 token, owner changes heir before access time, old heir cannot move the token after time, and new heir uses `execute` to transfer the token.
+
+98. Owner creates `Legacy`, receives ERC20, ETH, one ERC721 NFT, and one ERC1155 token, time passes, and heir withdraws ERC20 plus ETH and uses `execute` to transfer both NFT assets.
+
+99. Owner creates `Legacy`, receives one ERC721 NFT and one ERC1155 token, access time passes, owner still uses `execute` before heir acts to transfer both NFT assets out.
 
 ## Inheritance Review
 

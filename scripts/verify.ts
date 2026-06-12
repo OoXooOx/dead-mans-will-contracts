@@ -14,13 +14,13 @@ const LEGACY_HEIR_ACCESS_TIME = 1798761600n;
 const CONTRACTS = [
   {
     label: "DeadMansWillFactory",
-    address: "0x3a8003b5406e1e39ea1ce027cd563e02f121f4d1",
+    address: "0x39b124a39BdEab55Df0b1fD5A2c79F85B62f66b7",
     contractName: "contracts/DeadMansWillFactory.sol:DeadMansWillFactory",
     constructorArguments: "",
   },
   {
     label: "Inheritance",
-    address: "0xcb7C99D9cb48D05D103aca9A9feeA737267411Dd",
+    address: "0xf5595fd63e9e233dbD0Bd88b2272de57A570c351",
     contractName: "contracts/Inheritance.sol:Inheritance",
     constructorArguments: ethers.AbiCoder.defaultAbiCoder()
       .encode(["address", "address"], [OWNER, HEIR])
@@ -28,7 +28,7 @@ const CONTRACTS = [
   },
   {
     label: "Legacy",
-    address: "0x63C300b9CdB78C3f4Ad0Fe95265Ae52529d3034D",
+    address: "0x1a14C67755e17CC3460a47955a338D3413370Ba0",
     contractName: "contracts/Legacy.sol:Legacy",
     constructorArguments: ethers.AbiCoder.defaultAbiCoder()
       .encode(["address", "address", "uint256"], [OWNER, HEIR, LEGACY_HEIR_ACCESS_TIME])

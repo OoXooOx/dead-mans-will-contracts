@@ -12,9 +12,9 @@ Ethereum mainnet deployments:
 
 | Contract              | Address                                      |
 | --------------------- | -------------------------------------------- |
-| `DeadMansWillFactory` | `0x3a8003b5406e1e39ea1ce027cd563e02f121f4d1` |
-| `Inheritance`         | `0xcb7C99D9cb48D05D103aca9A9feeA737267411Dd` |
-| `Legacy`              | `0x63C300b9CdB78C3f4Ad0Fe95265Ae52529d3034D` |
+| `DeadMansWillFactory` | `0x39b124a39BdEab55Df0b1fD5A2c79F85B62f66b7` |
+| `Inheritance`         | `0xf5595fd63e9e233dbD0Bd88b2272de57A570c351` |
+| `Legacy`              | `0x1a14C67755e17CC3460a47955a338D3413370Ba0` |
 
 Deployed child contract settings:
 
@@ -183,6 +183,7 @@ Important `Legacy` notes:
 - Direct ETH or ERC20 transfers can increase actual contract balances without increasing `legacy[token]`.
 - `withdraw(token)` sends actual full token balance, not only the stored `legacy[token]` amount.
 - `execute` can move assets without updating `legacy[token]` accounting.
+- `Legacy` accepts safe ERC721 transfers, safe ERC1155 transfers, and safe ERC1155 batch transfers.
 - Because actual balance is what matters for withdraw, frontends should read both contract balances and `legacy[token]` if they want to show full context.
 
 ## Common Asset Rules
@@ -193,6 +194,8 @@ Both child contracts use these asset conventions:
 | ---------- | ------------- | ---------------------------------------------- |
 | Native ETH | `address(0)`  | Send ETH with the transaction.                  |
 | ERC20      | Token address | Approve first, then call the contract function. |
+| ERC721     | Token address | Safe transfer the NFT to `Legacy`.              |
+| ERC1155    | Token address | Safe transfer single or batch NFTs to `Legacy`. |
 
 Both child contracts use OpenZeppelin `SafeERC20` for ERC20 transfers.
 

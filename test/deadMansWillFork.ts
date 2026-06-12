@@ -1655,6 +1655,41 @@ describe("DeadMansWill ethereum fork", function () {
 
       await expect(legacy.connect(usdtSigner).withdraw(NATIVE_CURRENCY)).to.be.revertedWithoutReason();
     });
+
+    it("should report and enforce ERC721 and ERC1155 receiver interfaces", async function () {
+      const heirAccessTime = BigInt(await time.latest()) + 60n;
+      const legacy = await deployLegacy(alice.address, heir.address, heirAccessTime);
+      const inheritance = await deployInheritance(alice.address, heir.address);
+      const NftYieldProject = await ethers.getContractFactory("NftYieldProject");
+      const nft = (await NftYieldProject.connect(alice).deploy()) as any;
+      await nft.waitForDeployment();
+      const MockERC1155 = await ethers.getContractFactory("MockERC1155");
+      const erc1155 = (await MockERC1155.connect(alice).deploy()) as any;
+      await erc1155.waitForDeployment();
+      const erc721ReceiverId = "0x150b7a02";
+      const erc1155ReceiverId = "0x4e2312e0";
+      const erc165Id = "0x01ffc9a7";
+      const unknownId = "0xffffffff";
+
+      expect(await legacy.supportsInterface(erc165Id)).to.equal(true);
+      expect(await legacy.supportsInterface(erc721ReceiverId)).to.equal(true);
+      expect(await legacy.supportsInterface(erc1155ReceiverId)).to.equal(true);
+      expect(await legacy.supportsInterface(unknownId)).to.equal(false);
+
+      await nft.connect(alice).deposit({ value: ethers.parseEther("0.001") });
+      await expect(
+        nft.connect(alice)["safeTransferFrom(address,address,uint256)"](alice.address, inheritance.target, 1n)
+      ).to.be.revertedWith("ERC721: transfer to non ERC721Receiver implementer");
+      await nft.connect(alice)["safeTransferFrom(address,address,uint256)"](alice.address, legacy.target, 1n);
+      expect(await nft.ownerOf(1n)).to.equal(legacy.target);
+
+      await erc1155.connect(alice).mint(alice.address, 1n, 3n);
+      await expect(
+        erc1155.connect(alice).safeTransferFrom(alice.address, inheritance.target, 1n, 1n, "0x")
+      ).to.be.revertedWith("ERC1155: transfer to non-ERC1155Receiver implementer");
+      await erc1155.connect(alice).safeTransferFrom(alice.address, legacy.target, 1n, 3n, "0x");
+      expect(await erc1155.balanceOf(legacy.target, 1n)).to.equal(3n);
+    });
   });
 
   describe("Legacy user flows", function () {
@@ -2927,6 +2962,373 @@ describe("DeadMansWill ethereum fork", function () {
         .and.to.emit(legacy, "Executed")
         .withArgs(project.target, 0);
       await expect(project.ownerOf(tokenId)).to.be.revertedWith("ERC721: invalid token ID");
+    });
+
+    async function deployNftProject() {
+      const NftYieldProject = await ethers.getContractFactory("NftYieldProject");
+      const project = (await NftYieldProject.connect(alice).deploy()) as any;
+      await project.waitForDeployment();
+      return project;
+    }
+
+    async function mintNft(project: any, signer: SignerWithAddress = alice) {
+      const tokenId = BigInt(await project.nextTokenId()) + 1n;
+      await project.connect(signer).deposit({ value: ethers.parseEther("0.001") });
+      return tokenId;
+    }
+
+    async function safeTransferNftToLegacy(project: any, tokenId: bigint, legacy: any, signer: SignerWithAddress = alice) {
+      await project
+        .connect(signer)
+        ["safeTransferFrom(address,address,uint256)"](signer.address, legacy.target, tokenId);
+      expect(await project.ownerOf(tokenId)).to.equal(legacy.target);
+    }
+
+    function erc721TransferData(project: any, to: string, tokenId: bigint) {
+      return project.interface.encodeFunctionData("safeTransferFrom(address,address,uint256)", [
+        ethers.ZeroAddress,
+        to,
+        tokenId,
+      ]);
+    }
+
+    async function executeErc721Transfer(legacy: any, project: any, signer: SignerWithAddress, to: string, tokenId: bigint) {
+      const data = project.interface.encodeFunctionData("safeTransferFrom(address,address,uint256)", [
+        legacy.target,
+        to,
+        tokenId,
+      ]);
+      await legacy.connect(signer).execute(project.target, 0, data);
+      expect(await project.ownerOf(tokenId)).to.equal(to);
+    }
+
+    async function deployErc1155() {
+      const MockERC1155 = await ethers.getContractFactory("MockERC1155");
+      const token = (await MockERC1155.connect(alice).deploy()) as any;
+      await token.waitForDeployment();
+      return token;
+    }
+
+    async function safeTransfer1155ToLegacy(
+      token: any,
+      id: bigint,
+      amount: bigint,
+      legacy: any,
+      signer: SignerWithAddress = alice
+    ) {
+      await token.connect(signer).safeTransferFrom(signer.address, legacy.target, id, amount, "0x");
+      expect(await token.balanceOf(legacy.target, id)).to.equal(amount);
+    }
+
+    async function execute1155Transfer(
+      legacy: any,
+      token: any,
+      signer: SignerWithAddress,
+      to: string,
+      id: bigint,
+      amount: bigint
+    ) {
+      const data = token.interface.encodeFunctionData("safeTransferFrom", [legacy.target, to, id, amount, "0x"]);
+      await legacy.connect(signer).execute(token.target, 0, data);
+      expect(await token.balanceOf(to, id)).to.equal(amount);
+      expect(await token.balanceOf(legacy.target, id)).to.equal(0);
+    }
+
+    async function execute1155BatchTransfer(
+      legacy: any,
+      token: any,
+      signer: SignerWithAddress,
+      to: string,
+      ids: bigint[],
+      amounts: bigint[]
+    ) {
+      const data = token.interface.encodeFunctionData("safeBatchTransferFrom", [
+        legacy.target,
+        to,
+        ids,
+        amounts,
+        "0x",
+      ]);
+      await legacy.connect(signer).execute(token.target, 0, data);
+      for (let i = 0; i < ids.length; i++) {
+        expect(await token.balanceOf(to, ids[i])).to.equal(amounts[i]);
+        expect(await token.balanceOf(legacy.target, ids[i])).to.equal(0);
+      }
+    }
+
+    it("Flow 80: heir transfers a safely received ERC721 NFT after access time", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const tokenId = await mintNft(project);
+      await safeTransferNftToLegacy(project, tokenId, legacy);
+
+      await time.increaseTo(heirAccessTime);
+      await executeErc721Transfer(legacy, project, heir, heir.address, tokenId);
+    });
+
+    it("Flow 81: owner transfers a safely received ERC721 NFT before access time", async function () {
+      const { legacy } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const tokenId = await mintNft(project);
+      await safeTransferNftToLegacy(project, tokenId, legacy);
+
+      await executeErc721Transfer(legacy, project, alice, alice.address, tokenId);
+    });
+
+    it("Flow 82: heir cannot transfer a safely received ERC721 NFT before access time", async function () {
+      const { legacy } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const tokenId = await mintNft(project);
+      await safeTransferNftToLegacy(project, tokenId, legacy);
+      const data = erc721TransferData(project, heir.address, tokenId);
+
+      await expect(legacy.connect(heir).execute(project.target, 0, data)).to.be.revertedWith("not allowed");
+      expect(await project.ownerOf(tokenId)).to.equal(legacy.target);
+    });
+
+    it("Flow 83: new heir transfers ERC721 after owner changes heir", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const tokenId = await mintNft(project);
+      await safeTransferNftToLegacy(project, tokenId, legacy);
+      await legacy.connect(alice).changeHeir(bob.address);
+      const data = erc721TransferData(project, heir.address, tokenId);
+
+      await time.increaseTo(heirAccessTime);
+      await expect(legacy.connect(heir).execute(project.target, 0, data)).to.be.revertedWith("not allowed");
+      await executeErc721Transfer(legacy, project, bob, bob.address, tokenId);
+    });
+
+    it("Flow 84: heir transfers two ERC721 NFTs from the same collection", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const firstTokenId = await mintNft(project);
+      const secondTokenId = await mintNft(project);
+      await safeTransferNftToLegacy(project, firstTokenId, legacy);
+      await safeTransferNftToLegacy(project, secondTokenId, legacy);
+
+      await time.increaseTo(heirAccessTime);
+      await executeErc721Transfer(legacy, project, heir, heir.address, firstTokenId);
+      await executeErc721Transfer(legacy, project, heir, heir.address, secondTokenId);
+    });
+
+    it("Flow 85: heir transfers ERC721 NFTs from two collections", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const firstProject = await deployNftProject();
+      const secondProject = await deployNftProject();
+      const firstTokenId = await mintNft(firstProject);
+      const secondTokenId = await mintNft(secondProject);
+      await safeTransferNftToLegacy(firstProject, firstTokenId, legacy);
+      await safeTransferNftToLegacy(secondProject, secondTokenId, legacy);
+
+      await time.increaseTo(heirAccessTime);
+      await executeErc721Transfer(legacy, firstProject, heir, heir.address, firstTokenId);
+      await executeErc721Transfer(legacy, secondProject, heir, heir.address, secondTokenId);
+    });
+
+    it("Flow 86: heir transfers an ERC721 safely sent by a third party", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const tokenId = await mintNft(project, bob);
+      await safeTransferNftToLegacy(project, tokenId, legacy, bob);
+
+      await time.increaseTo(heirAccessTime);
+      await executeErc721Transfer(legacy, project, heir, heir.address, tokenId);
+    });
+
+    it("Flow 87: iamAlive delays heir ERC721 transfer", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const tokenId = await mintNft(project);
+      await safeTransferNftToLegacy(project, tokenId, legacy);
+      await legacy.connect(alice).iamAlive(120);
+      const data = erc721TransferData(project, heir.address, tokenId);
+
+      await time.increaseTo(heirAccessTime);
+      await expect(legacy.connect(heir).execute(project.target, 0, data)).to.be.revertedWith("not allowed");
+      await time.increaseTo(heirAccessTime + 120n);
+      await executeErc721Transfer(legacy, project, heir, heir.address, tokenId);
+    });
+
+    it("Flow 88: new owner transfers ERC721 before access time after ownership transfer", async function () {
+      const { legacy } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const tokenId = await mintNft(project);
+      await safeTransferNftToLegacy(project, tokenId, legacy);
+      await legacy.connect(alice).transferOwnership(bob.address);
+
+      await executeErc721Transfer(legacy, project, bob, bob.address, tokenId);
+    });
+
+    it("Flow 89: heir transfers ERC721 after owner renounces ownership and access time passes", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const tokenId = await mintNft(project);
+      await safeTransferNftToLegacy(project, tokenId, legacy);
+      await legacy.connect(alice).renounceOwnership();
+      const data = erc721TransferData(project, heir.address, tokenId);
+
+      await expect(legacy.connect(heir).execute(project.target, 0, data)).to.be.revertedWith("not allowed");
+      await time.increaseTo(heirAccessTime);
+      await executeErc721Transfer(legacy, project, heir, heir.address, tokenId);
+    });
+
+    it("Flow 90: heir transfers a safely received ERC1155 token after access time", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const token = await deployErc1155();
+      const tokenId = 1n;
+      const amount = 7n;
+      await token.connect(alice).mint(alice.address, tokenId, amount);
+      await safeTransfer1155ToLegacy(token, tokenId, amount, legacy);
+
+      await time.increaseTo(heirAccessTime);
+      await execute1155Transfer(legacy, token, heir, heir.address, tokenId, amount);
+    });
+
+    it("Flow 91: owner transfers a safely received ERC1155 token before access time", async function () {
+      const { legacy } = await createLegacyThroughFactory(alice, heir.address);
+      const token = await deployErc1155();
+      const tokenId = 2n;
+      const amount = 8n;
+      await token.connect(alice).mint(alice.address, tokenId, amount);
+      await safeTransfer1155ToLegacy(token, tokenId, amount, legacy);
+
+      await execute1155Transfer(legacy, token, alice, alice.address, tokenId, amount);
+    });
+
+    it("Flow 92: heir cannot transfer a safely received ERC1155 token before access time", async function () {
+      const { legacy } = await createLegacyThroughFactory(alice, heir.address);
+      const token = await deployErc1155();
+      const tokenId = 3n;
+      const amount = 9n;
+      await token.connect(alice).mint(alice.address, tokenId, amount);
+      await safeTransfer1155ToLegacy(token, tokenId, amount, legacy);
+      const data = token.interface.encodeFunctionData("safeTransferFrom", [
+        legacy.target,
+        heir.address,
+        tokenId,
+        amount,
+        "0x",
+      ]);
+
+      await expect(legacy.connect(heir).execute(token.target, 0, data)).to.be.revertedWith("not allowed");
+      expect(await token.balanceOf(legacy.target, tokenId)).to.equal(amount);
+    });
+
+    it("Flow 93: heir batch transfers multiple ERC1155 ids after access time", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const token = await deployErc1155();
+      const ids = [4n, 5n];
+      const amounts = [10n, 11n];
+      await token.connect(alice).mintBatch(alice.address, ids, amounts);
+      await token.connect(alice).safeBatchTransferFrom(alice.address, legacy.target, ids, amounts, "0x");
+
+      await time.increaseTo(heirAccessTime);
+      await execute1155BatchTransfer(legacy, token, heir, heir.address, ids, amounts);
+    });
+
+    it("Flow 94: heir transfers ERC1155 tokens from two collections", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const firstToken = await deployErc1155();
+      const secondToken = await deployErc1155();
+      const firstId = 6n;
+      const secondId = 7n;
+      await firstToken.connect(alice).mint(alice.address, firstId, 12n);
+      await secondToken.connect(alice).mint(alice.address, secondId, 13n);
+      await safeTransfer1155ToLegacy(firstToken, firstId, 12n, legacy);
+      await safeTransfer1155ToLegacy(secondToken, secondId, 13n, legacy);
+
+      await time.increaseTo(heirAccessTime);
+      await execute1155Transfer(legacy, firstToken, heir, heir.address, firstId, 12n);
+      await execute1155Transfer(legacy, secondToken, heir, heir.address, secondId, 13n);
+    });
+
+    it("Flow 95: heir transfers an ERC1155 token safely sent by a third party", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const token = await deployErc1155();
+      const tokenId = 8n;
+      const amount = 14n;
+      await token.connect(alice).mint(bob.address, tokenId, amount);
+      await safeTransfer1155ToLegacy(token, tokenId, amount, legacy, bob);
+
+      await time.increaseTo(heirAccessTime);
+      await execute1155Transfer(legacy, token, heir, heir.address, tokenId, amount);
+    });
+
+    it("Flow 96: heir batch transfers ERC1155 tokens safely sent by a third party", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const token = await deployErc1155();
+      const ids = [9n, 10n];
+      const amounts = [15n, 16n];
+      await token.connect(alice).mintBatch(bob.address, ids, amounts);
+      await token.connect(bob).safeBatchTransferFrom(bob.address, legacy.target, ids, amounts, "0x");
+
+      await time.increaseTo(heirAccessTime);
+      await execute1155BatchTransfer(legacy, token, heir, heir.address, ids, amounts);
+    });
+
+    it("Flow 97: new heir transfers ERC1155 after owner changes heir", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const token = await deployErc1155();
+      const tokenId = 11n;
+      const amount = 17n;
+      await token.connect(alice).mint(alice.address, tokenId, amount);
+      await safeTransfer1155ToLegacy(token, tokenId, amount, legacy);
+      await legacy.connect(alice).changeHeir(bob.address);
+      const data = token.interface.encodeFunctionData("safeTransferFrom", [
+        legacy.target,
+        heir.address,
+        tokenId,
+        amount,
+        "0x",
+      ]);
+
+      await time.increaseTo(heirAccessTime);
+      await expect(legacy.connect(heir).execute(token.target, 0, data)).to.be.revertedWith("not allowed");
+      await execute1155Transfer(legacy, token, bob, bob.address, tokenId, amount);
+    });
+
+    it("Flow 98: heir withdraws ERC20 and ETH and transfers ERC721 plus ERC1155", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const erc1155 = await deployErc1155();
+      const erc721Id = await mintNft(project);
+      const erc1155Id = 12n;
+      const erc1155Amount = 18n;
+      const usdtAmount = 58n * 10n ** 6n;
+      const nativeAmount = ethers.parseEther("0.004");
+      await usdt.connect(alice).approve(legacy.target, ethers.MaxUint256);
+      await legacy.connect(alice).topUpLegacy(USDT_ADDRESS, usdtAmount);
+      await legacy.connect(alice).topUpLegacy(NATIVE_CURRENCY, nativeAmount, { value: nativeAmount });
+      await safeTransferNftToLegacy(project, erc721Id, legacy);
+      await erc1155.connect(alice).mint(alice.address, erc1155Id, erc1155Amount);
+      await safeTransfer1155ToLegacy(erc1155, erc1155Id, erc1155Amount, legacy);
+
+      await time.increaseTo(heirAccessTime);
+      await expect(legacy.connect(heir).withdraw(USDT_ADDRESS))
+        .to.emit(legacy, "Withdrawn")
+        .withArgs(USDT_ADDRESS, heir.address, usdtAmount);
+      await expect(legacy.connect(heir).withdraw(NATIVE_CURRENCY))
+        .to.emit(legacy, "Withdrawn")
+        .withArgs(NATIVE_CURRENCY, heir.address, nativeAmount);
+      await executeErc721Transfer(legacy, project, heir, heir.address, erc721Id);
+      await execute1155Transfer(legacy, erc1155, heir, heir.address, erc1155Id, erc1155Amount);
+    });
+
+    it("Flow 99: owner transfers ERC721 and ERC1155 after access time before heir acts", async function () {
+      const { legacy, heirAccessTime } = await createLegacyThroughFactory(alice, heir.address);
+      const project = await deployNftProject();
+      const erc1155 = await deployErc1155();
+      const erc721Id = await mintNft(project);
+      const erc1155Id = 13n;
+      const erc1155Amount = 19n;
+      await safeTransferNftToLegacy(project, erc721Id, legacy);
+      await erc1155.connect(alice).mint(alice.address, erc1155Id, erc1155Amount);
+      await safeTransfer1155ToLegacy(erc1155, erc1155Id, erc1155Amount, legacy);
+
+      await time.increaseTo(heirAccessTime);
+      await executeErc721Transfer(legacy, project, alice, alice.address, erc721Id);
+      await execute1155Transfer(legacy, erc1155, alice, alice.address, erc1155Id, erc1155Amount);
     });
   });
 });
