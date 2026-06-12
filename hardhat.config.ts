@@ -27,6 +27,7 @@ const config: HardhatUserConfig = {
         version: "0.8.29",
         settings: {
           viaIR: false,
+          evmVersion: "paris",
           optimizer: {
             enabled: true,
             runs: 200,
@@ -54,7 +55,7 @@ const config: HardhatUserConfig = {
       accounts: [`${process.env.PRIVATE_KEY}`],
     },
     ethereum: {
-      url: "https://ethereum-rpc.publicnode.com",
+      url: `https://eth-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`,
       chainId: 1,
       accounts: [`${process.env.PRIVATE_KEY}`],
     },
