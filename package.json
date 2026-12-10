@@ -3,6 +3,11 @@
   "version": "1.0.0",
   "scripts": {
     "compile": "hardhat clean && hardhat compile",
+    "test:tokens": "hardhat test --config hardhat.unit.config.ts test/legacyTokenDiscovery.ts",
+    "test:registry": "hardhat test --config hardhat.unit.config.ts test/heirRegistry.ts",
+    "test:notes": "hardhat test --config hardhat.unit.config.ts test/legacyNotes.ts",
+    "test:nfts": "hardhat test --config hardhat.unit.config.ts test/legacyNFTs.ts",
+    "test:inheritance-nfts": "hardhat test --config hardhat.unit.config.ts test/inheritanceNFTs.ts",
     "deploy:ethereum": "hardhat run scripts/deploy.ts --network ethereum",
     "verify": "hardhat run scripts/verify.ts"
   },

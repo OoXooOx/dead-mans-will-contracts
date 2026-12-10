@@ -41,17 +41,19 @@ describe("DeadMansWill ethereum fork", function () {
   }
 
   async function deployInheritance(ownerAddress: string, heirAddress: string) {
-    const Inheritance = await ethers.getContractFactory("Inheritance");
-    const inheritance = await Inheritance.deploy(ownerAddress, heirAddress);
-    await inheritance.waitForDeployment();
-    return inheritance;
+    const localFactory = await deployLocalFactory();
+    await localFactory.setWhitelist(ownerAddress, true);
+    await localFactory.connect(await ethers.getSigner(ownerAddress)).createInheritance(heirAddress);
+    const [address] = await localFactory.getUserContracts(ownerAddress);
+    return ethers.getContractAt("Inheritance", address);
   }
 
   async function deployLegacy(ownerAddress: string, heirAddress: string, heirAccessTime: bigint) {
-    const Legacy = await ethers.getContractFactory("Legacy");
-    const legacy = await Legacy.deploy(ownerAddress, heirAddress, heirAccessTime);
-    await legacy.waitForDeployment();
-    return legacy;
+    const localFactory = await deployLocalFactory();
+    await localFactory.setWhitelist(ownerAddress, true);
+    await localFactory.connect(await ethers.getSigner(ownerAddress)).createLegacy(heirAddress, heirAccessTime);
+    const [address] = await localFactory.getUserContracts(ownerAddress);
+    return ethers.getContractAt("Legacy", address);
   }
 
   async function fundUsdt(target: string | Addressable, amount: bigint) {
@@ -354,7 +356,7 @@ describe("DeadMansWill ethereum fork", function () {
       );
       await expect(inheritance.connect(alice).deleteInheritance(1)).to.be.revertedWith("invalid index");
       await expect(inheritance.connect(alice).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, amount);
 
       expect(await usdt.balanceOf(alice.address)).to.equal(aliceBalanceBefore + amount);
@@ -422,7 +424,7 @@ describe("DeadMansWill ethereum fork", function () {
       await setTokenBalance(USDT_ADDRESS, inheritance.target.toString(), availableAmount);
 
       await expect(inheritance.connect(alice).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, availableAmount);
     });
 
@@ -547,7 +549,7 @@ describe("DeadMansWill ethereum fork", function () {
       await createUsdtInheritance(inheritance, amount);
 
       await expect(inheritance.connect(alice).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, amount);
     });
 
@@ -557,8 +559,8 @@ describe("DeadMansWill ethereum fork", function () {
       await createNativeInheritance(inheritance, amount);
 
       await expect(inheritance.connect(alice).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
-        .withArgs(NATIVE_CURRENCY, alice.address, amount);
+        .to.emit(inheritance, "NativeWithdrawn")
+        .withArgs(alice.address, amount);
     });
 
     it("Flow 9: owner deletes matured USDT inheritance before heir claims", async function () {
@@ -568,7 +570,7 @@ describe("DeadMansWill ethereum fork", function () {
 
       await time.increaseTo(claimTime);
       await expect(inheritance.connect(alice).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, amount);
     });
 
@@ -579,8 +581,8 @@ describe("DeadMansWill ethereum fork", function () {
 
       await time.increaseTo(claimTime);
       await expect(inheritance.connect(alice).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
-        .withArgs(NATIVE_CURRENCY, alice.address, amount);
+        .to.emit(inheritance, "NativeWithdrawn")
+        .withArgs(alice.address, amount);
     });
 
     it("Flow 11: owner cannot delete old USDT index after heir claimed it", async function () {
@@ -688,7 +690,7 @@ describe("DeadMansWill ethereum fork", function () {
       await createUsdtInheritance(inheritance, 23n * 10n ** 6n, claimTime);
 
       await expect(inheritance.connect(alice).deleteAllInheritance())
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, 45n * 10n ** 6n);
     });
 
@@ -701,8 +703,8 @@ describe("DeadMansWill ethereum fork", function () {
       await createNativeInheritance(inheritance, secondAmount, claimTime);
 
       await expect(inheritance.connect(alice).deleteAllInheritance())
-        .to.emit(inheritance, "Withdrawn")
-        .withArgs(NATIVE_CURRENCY, alice.address, firstAmount + secondAmount);
+        .to.emit(inheritance, "NativeWithdrawn")
+        .withArgs(alice.address, firstAmount + secondAmount);
     });
 
     it("Flow 20: deleteAll returns USDT and USDC as separate transfers", async function () {
@@ -714,9 +716,9 @@ describe("DeadMansWill ethereum fork", function () {
       await createUsdcInheritance(inheritance, usdcAmount, claimTime);
 
       await expect(inheritance.connect(alice).deleteAllInheritance())
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, usdtAmount)
-        .and.to.emit(inheritance, "Withdrawn")
+        .and.to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDC_ADDRESS, alice.address, usdcAmount);
     });
 
@@ -908,7 +910,7 @@ describe("DeadMansWill ethereum fork", function () {
       await inheritance.connect(alice).transferOwnership(bob.address);
 
       await expect(inheritance.connect(bob).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, bob.address, amount);
     });
 
@@ -1211,7 +1213,7 @@ describe("DeadMansWill ethereum fork", function () {
       await setTokenBalance(USDT_ADDRESS, inheritance.target.toString(), availableAmount);
 
       await expect(inheritance.connect(alice).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, availableAmount);
     });
 
@@ -1222,8 +1224,8 @@ describe("DeadMansWill ethereum fork", function () {
       await setNativeBalance(inheritance.target.toString(), availableAmount);
 
       await expect(inheritance.connect(alice).deleteInheritance(0))
-        .to.emit(inheritance, "Withdrawn")
-        .withArgs(NATIVE_CURRENCY, alice.address, availableAmount);
+        .to.emit(inheritance, "NativeWithdrawn")
+        .withArgs(alice.address, availableAmount);
     });
 
     it("Flow 71: owner delete fails when USDT balance is zero", async function () {
@@ -1249,7 +1251,7 @@ describe("DeadMansWill ethereum fork", function () {
       await setTokenBalance(USDT_ADDRESS, inheritance.target.toString(), availableAmount);
 
       await expect(inheritance.connect(alice).deleteAllInheritance())
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, availableAmount);
     });
 
@@ -1260,8 +1262,8 @@ describe("DeadMansWill ethereum fork", function () {
       await setNativeBalance(inheritance.target.toString(), availableAmount);
 
       await expect(inheritance.connect(alice).deleteAllInheritance())
-        .to.emit(inheritance, "Withdrawn")
-        .withArgs(NATIVE_CURRENCY, alice.address, availableAmount);
+        .to.emit(inheritance, "NativeWithdrawn")
+        .withArgs(alice.address, availableAmount);
     });
 
     it("Flow 75: deleteAll transfers only actual token balance once for grouped USDT", async function () {
@@ -1273,7 +1275,7 @@ describe("DeadMansWill ethereum fork", function () {
       await setTokenBalance(USDT_ADDRESS, inheritance.target.toString(), availableAmount);
 
       await expect(inheritance.connect(alice).deleteAllInheritance())
-        .to.emit(inheritance, "Withdrawn")
+        .to.emit(inheritance, "ERC20Withdrawn")
         .withArgs(USDT_ADDRESS, alice.address, availableAmount);
     });
 
@@ -1286,8 +1288,8 @@ describe("DeadMansWill ethereum fork", function () {
       await setNativeBalance(inheritance.target.toString(), availableAmount);
 
       await expect(inheritance.connect(alice).deleteAllInheritance())
-        .to.emit(inheritance, "Withdrawn")
-        .withArgs(NATIVE_CURRENCY, alice.address, availableAmount);
+        .to.emit(inheritance, "NativeWithdrawn")
+        .withArgs(alice.address, availableAmount);
     });
 
     it("Flow 77: deleteAll fails before completing when first USDT balance is zero", async function () {
@@ -1675,18 +1677,21 @@ describe("DeadMansWill ethereum fork", function () {
       expect(await legacy.supportsInterface(erc721ReceiverId)).to.equal(true);
       expect(await legacy.supportsInterface(erc1155ReceiverId)).to.equal(true);
       expect(await legacy.supportsInterface(unknownId)).to.equal(false);
+      expect(await inheritance.supportsInterface(erc165Id)).to.equal(true);
+      expect(await inheritance.supportsInterface(erc721ReceiverId)).to.equal(true);
+      expect(await inheritance.supportsInterface(erc1155ReceiverId)).to.equal(true);
 
       await nft.connect(alice).deposit({ value: ethers.parseEther("0.001") });
-      await expect(
-        nft.connect(alice)["safeTransferFrom(address,address,uint256)"](alice.address, inheritance.target, 1n)
-      ).to.be.revertedWith("ERC721: transfer to non ERC721Receiver implementer");
-      await nft.connect(alice)["safeTransferFrom(address,address,uint256)"](alice.address, legacy.target, 1n);
-      expect(await nft.ownerOf(1n)).to.equal(legacy.target);
+      await nft.connect(alice)["safeTransferFrom(address,address,uint256)"](alice.address, inheritance.target, 1n);
+      expect(await nft.ownerOf(1n)).to.equal(inheritance.target);
+      expect(await inheritance.getInheritance()).to.deep.equal([]);
+      await nft.connect(alice).deposit({ value: ethers.parseEther("0.001") });
+      await nft.connect(alice)["safeTransferFrom(address,address,uint256)"](alice.address, legacy.target, 2n);
+      expect(await nft.ownerOf(2n)).to.equal(legacy.target);
 
-      await erc1155.connect(alice).mint(alice.address, 1n, 3n);
-      await expect(
-        erc1155.connect(alice).safeTransferFrom(alice.address, inheritance.target, 1n, 1n, "0x")
-      ).to.be.revertedWith("ERC1155: transfer to non-ERC1155Receiver implementer");
+      await erc1155.connect(alice).mint(alice.address, 1n, 4n);
+      await erc1155.connect(alice).safeTransferFrom(alice.address, inheritance.target, 1n, 1n, "0x");
+      expect(await erc1155.balanceOf(inheritance.target, 1n)).to.equal(1n);
       await erc1155.connect(alice).safeTransferFrom(alice.address, legacy.target, 1n, 3n, "0x");
       expect(await erc1155.balanceOf(legacy.target, 1n)).to.equal(3n);
     });

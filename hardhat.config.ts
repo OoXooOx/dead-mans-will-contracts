@@ -26,7 +26,7 @@ const config: HardhatUserConfig = {
       {
         version: "0.8.29",
         settings: {
-          viaIR: false,
+          viaIR: true,
           evmVersion: "paris",
           optimizer: {
             enabled: true,

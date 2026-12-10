@@ -41,7 +41,7 @@ The project separates two different will mechanics into two child contracts:
 | `Inheritance` | Owner creates separate assets with separate claim times for one heir.       |
 | `Legacy`      | Owner deposits general assets, and one heir gets broad access after a time. |
 
-The factory is only a paid creation layer. It creates child contracts and records which contracts a user created. Funds stored inside `Inheritance` or `Legacy` are controlled by those child contracts, not by the factory.
+The factory creates child contracts and records their creators and current heirs. Funds stored inside `Inheritance` or `Legacy` are controlled by those child contracts, not by the factory.
 
 ## Contracts
 
@@ -91,9 +91,33 @@ Factory read helpers:
 | `getUserContracts(user)` | Returns all child contracts created by user. |
 | `getUserContractsCount`  | Returns child contract count for user.       |
 
+#### Heir registry
+
+Both will types are registered immediately on factory creation, including empty wills and wills whose assets are still locked. A static app can query the connected wallet directly without scanning blocks:
+
+- `getHeirWillsCount(heir)` returns the number of wills currently assigned to that heir.
+- `getHeirWills(heir, offset, limit)` returns their addresses. There is no fixed page-size cap; the result is limited to the remaining entries. A zero limit or an offset at/beyond the end returns an empty array.
+- `registeredHeir(will)` returns the recorded heir; zero means this factory did not create the will.
+
+Each will stores its deploying factory in `address public immutable factory`, assigned from `msg.sender` in its constructor. After `changeHeir` sets the new heir, both will types call `factory.call(abi.encodeWithSignature("syncHeir()"))` and require success. The factory accepts only its own registered children, uses `msg.sender` as the will address, and reads the new heir from the child's `heir()` getter. There is no public registration function. If synchronization fails, the entire heir change reverts.
+
+Each heir's wills are stored in an OpenZeppelin `EnumerableSet.AddressSet`. Updates use `remove()` and `add()` in constant time, without a separate index mapping. Pagination uses `length()` and `at()`. Removal uses swap-and-pop, so list order may change. Read the count and every page at the same block number. Withdrawal, claims, and ownership changes do not remove wills from the current heir's list. Creator lists remain unchanged by heir changes.
+
+This registry applies only to new deployments. Existing deployed factories and wills are unchanged and are not imported. The child constructor signatures are `Inheritance(owner, heir)` and `Legacy(owner, heir, heirAccessTime)`. Wills must be created through the factory. Each will automatically records its deploying factory as its immutable registry, and every heir change must synchronize with that registry. There is no optional registry parameter or callback bypass. The mainnet addresses and verification arguments above/in `scripts/verify.ts` refer to the older deployments, not this version.
+
+Run the local registry tests without an external RPC using `npm run test:registry`.
+
 ### `Inheritance`
 
 Owner can create specific inheritance assets with individual claim times. Heir can claim each item after its claim time.
+
+ETH, ERC20, ERC721 and ERC1155 share one `Asset` structure and one `inheritance` array. Each item contains `addr`, `claimTime`, `amount`, `tokenId` and `assetType` (`0` = native, `1` = ERC20, `2` = ERC721, `3` = ERC1155). Native and ERC20 items use `tokenId = 0`. `getInheritance()`, `takeInheritance(index)`, `deleteInheritance(index)` and `deleteAllInheritance()` work for every asset type. There are no separate NFT lists, getters, claims or delete functions.
+
+The shared `_transferAsset` helper emits `NativeWithdrawn(to, amount)`, `ERC20Withdrawn(token, to, amount)`, `ERC721Withdrawn(collection, to, tokenId)` or `ERC1155Withdrawn(collection, to, tokenId, amount)` after a successful transfer. These events apply to owner deletions and heir claims. ETH/ERC20 events report the actual transferred amount after balance capping. Heir claims additionally emit `InheritanceTaken`.
+
+Deposit NFTs through `createNFTInheritance(collection, tokenId, amount, nftType, claimTime)`, after approving the will. The deposit parameter `nftType` uses `0` for ERC721 and `1` for ERC1155. ERC721 requires amount `1`; ERC1155 requires a positive quantity. Each deposit has its own future claim date, including separate quantities of the same ERC1155 ID. Receipt is verified before the transaction completes. NFT receiver callbacks accept direct safe transfers and batches but never create inheritance items. Only `createNFTInheritance` registers NFTs with a claim date. NFTs sent directly, including plain ERC721 `transferFrom`, remain unregistered and cannot be claimed or deleted through inheritance functions. Notes remain exclusive to Legacy.
+
+The expanded `getInheritance()` tuple applies to new deployments and requires an updated frontend ABI. Existing deployed wills retain their original three-field tuple. Run `npm run test:inheritance-nfts` for local tests of the shared list, NFT deposits, claims, deletion and transfer rollback.
 
 Access model:
 
@@ -119,7 +143,7 @@ Claim mechanic:
 3. Current block time must be greater than or equal to the asset `claimTime`.
 4. Contract removes the asset using swap-with-last and `pop`.
 5. Contract transfers the requested amount to the heir.
-6. If actual contract balance is below the recorded asset amount, transfer is capped to the existing balance.
+6. For ETH and ERC20 only, if actual contract balance is below the recorded asset amount, transfer is capped to the existing balance. NFT transfers must deliver the full recorded quantity or revert.
 
 Owner delete mechanic:
 
@@ -130,10 +154,11 @@ Owner delete mechanic:
 
 Important `Inheritance` notes:
 
-- `MAX_INHERITANCE_LENGTH` is `100`.
+- `MAX_INHERITANCE_LENGTH` is `100` across all four asset types.
 - Array order is not stable after deleting or claiming because the contract swaps with the last item.
 - `getInheritance()` returns the full current asset list for frontends.
-- Direct transfers to the contract can change actual balances. Transfers are capped by real contract balance.
+- Direct ETH/ERC20 transfers can change actual balances. ETH/ERC20 withdrawals are capped by real contract balance.
+- Bulk deletion clears the complete list before transfers. Matching types, addresses and token IDs are grouped; ERC721 items transfer individually. A failed transfer reverts the entire deletion.
 
 ### `Legacy`
 
@@ -154,6 +179,44 @@ Top-up mechanic:
 3. For native ETH, `token == address(0)` and `msg.value` must equal `amount`.
 4. For ERC20, owner must approve the contract first and must send no native ETH.
 5. Contract increases `legacy[token]` accounting and stores the received asset.
+
+Token discovery (new deployments):
+
+- Each successful `topUpLegacy` adds the asset address once, in first-deposit order. Native ETH uses `address(0)`.
+- `getTokensCount()` returns the total number of registered asset addresses.
+- `getTokens(offset, limit)` returns a page without a fixed page-size cap, bounded by the remaining entries and available execution gas. A zero limit or offset at/beyond the end returns an empty array. RPC providers may impose additional limits on read calls.
+- Entries remain after withdrawals and execution, including when balances become zero. Depositing the same asset again does not create another entry.
+- Read `balanceOf(legacyAddress)` for each ERC20 and the native balance separately. This is a discovery list, not a list of current nonzero balances.
+- Direct transfers, NFTs, and assets received through `execute` are not automatically registered. A later successful top-up of that asset registers it.
+- These getters are public read helpers. For a consistent multi-page result, read the count and pages at the same block.
+- Existing mainnet contracts remain unchanged. A newly deployed factory will deploy the updated Legacy implementation.
+
+Run `npm run test:tokens` to test uniqueness, pagination across 1,003 tokens, failed deposits, withdrawal/redeposit behavior, and factory-created Legacy instances on a local Hardhat network without a fork.
+
+NFT top-ups and discovery (new Legacy deployments):
+
+- `topUpNFT(collection, tokenId, amount, nftType)` is one owner-only deposit function for both standards: `nftType = 0` for ERC721, `1` for ERC1155.
+- Approve Legacy first, using ERC721 `approve`/`setApprovalForAll`, or ERC1155 `setApprovalForAll`. ERC721 amount must be `1`; ERC1155 amount must be positive. The function does not accept native ETH.
+- Legacy safely transfers from the current owner and checks receipt: ERC721 ownership must become Legacy; ERC1155 balance must increase by at least the requested amount. Only then is the asset registered.
+- A unique `EnumerableSet` key combines collection, token ID and NFT type. `NFTToppedUp` records every successful deposit; repeated deposits of the same asset do not duplicate its registry entry.
+- `getNFTsCount()` returns the count; `getNFTs(offset, limit)` returns structs containing `collection`, `tokenId` and `nftType`, in first-deposit order. There is no fixed page-size cap; zero limit or an offset at/beyond the end returns an empty array.
+- Entries remain after withdrawals, transfers or burns. Read ERC721 `ownerOf` (which may revert for a burned ID) or ERC1155 `balanceOf` to find current holdings. The heir uses `execute` to transfer or redeem NFTs after heir access time.
+- All receiver callbacks remain `pure`, so direct transfers and arbitrary callback invocations do not register assets. Only `topUpNFT` registers them. Directly transferred ERC721 assets can be sent back through `execute` and deposited through `topUpNFT` if discovery is needed; there is no separate manual registration function.
+- NFT discovery is separate from ERC20/native token discovery. It reflects the owner's chosen collection contracts, not a guarantee that an arbitrary collection is trustworthy. For consistent pagination, read all pages at one block.
+
+Run `npm run test:nfts` for combined deposits, authorization, failed/fake transfers, uniqueness, direct-callback behavior, pagination, and heir execution tests.
+
+Position notes (new Legacy deployments):
+
+- The owner can store free-text protocol, pool/market, position, contract-address and closing instructions with `addNote(text)`, `updateNote(index, text)` and `deleteNote(index)`.
+- `getNotesCount()` returns the current count; `getNotes(offset, limit)` returns a page of strings. There is no fixed page-size cap. A zero limit or an offset at/beyond the end returns an empty array.
+- Text must not be empty. Notes are informational: they do not create positions, grant permissions or automatically execute instructions.
+- Anyone, including the heir, can read notes before and after `heirAccessTime`. Only the current owner can add, edit or delete them, even after heir access begins.
+- **All text is public, and old text remains in blockchain history after editing or deletion. Never store seed phrases, private keys or passwords.**
+- Deletion swaps the last note into the removed index. Refresh the list before another edit or deletion; read all pages at the same block for a consistent snapshot.
+- `NoteAdded`, `NoteUpdated` and `NoteDeleted` events identify the affected index; add/update events include the text.
+
+Run `npm run test:notes` to test note management, public reads, permissions, ownership changes and pagination without an external RPC.
 
 Withdraw mechanic:
 

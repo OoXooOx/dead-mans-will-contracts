@@ -5,16 +5,39 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
+import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import "@openzeppelin/contracts/token/ERC1155/IERC1155Receiver.sol";
+import "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+import "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 
 contract Legacy is Ownable, IERC721Receiver, IERC1155Receiver {
     using SafeERC20 for IERC20;
+    using EnumerableSet for EnumerableSet.Bytes32Set;
+
+    enum NFTType { ERC721, ERC1155 }
+
+    struct NFTAsset {
+        address collection;
+        uint256 tokenId;
+        NFTType nftType;
+    }
 
     address public heir;
+    address public immutable factory;
     uint public heirAccessTime;
     mapping(address => uint) public legacy;
 
+    address[] private tokens;
+    mapping(address => bool) private tokenRegistered;
+    string[] private notes;
+    EnumerableSet.Bytes32Set private nfts;
+    mapping(bytes32 => NFTAsset) private nftDetails;
+
+    event NFTToppedUp(address indexed collection, uint256 indexed tokenId, NFTType indexed nftType, uint256 amount);
+    event NoteAdded(uint256 indexed index, string note);
+    event NoteUpdated(uint256 indexed index, string note);
+    event NoteDeleted(uint256 indexed index);
     event LegacyToppedUp(address token, uint256 amount);
     event HeirChanged(address oldHeir, address newHeir);
     event HeirAccessTimeChanged(uint256 heirAccessTime);
@@ -38,6 +61,7 @@ contract Legacy is Ownable, IERC721Receiver, IERC1155Receiver {
      * @param _heirAccessTime Timestamp after which heir can withdraw and execute calldata
      */
     constructor(address _owner, address _heir, uint _heirAccessTime) {
+        factory = msg.sender;
         require(_owner != address(0), "zero owner");
         require(_heir != address(0), "zero heir");
         require(
@@ -57,8 +81,11 @@ contract Legacy is Ownable, IERC721Receiver, IERC1155Receiver {
      */
     function changeHeir(address _heir) external onlyOwner {
         require(_heir != address(0), "zero heir");
+        require(_heir != heir, "same heir");
         emit HeirChanged(heir, _heir);
         heir = _heir;
+        (bool success, ) = factory.call(abi.encodeWithSignature("syncHeir()"));
+        require(success);
     }
 
     /**
@@ -90,7 +117,133 @@ contract Legacy is Ownable, IERC721Receiver, IERC1155Receiver {
             IERC20(_addr).safeTransferFrom(msg.sender, address(this), _amount);
         }
         legacy[_addr] += _amount;
+        if (!tokenRegistered[_addr]) {
+            tokenRegistered[_addr] = true;
+            tokens.push(_addr);
+        }
         emit LegacyToppedUp(_addr, _amount);
+    }
+
+    /**
+     * @notice Deposits and registers an ERC721 or ERC1155 asset from the owner.
+     * @param collection NFT contract approved to transfer from the owner to this Legacy
+     * @param tokenId NFT identifier
+     * @param amount Must be 1 for ERC721, or a positive quantity for ERC1155
+     * @param nftType ERC721 = 0, ERC1155 = 1
+     * @dev Receiver callbacks only accept transfers; they never register assets.
+     */
+    function topUpNFT(address collection, uint256 tokenId, uint256 amount, NFTType nftType) external onlyOwner {
+        require(collection != address(0), "zero collection");
+        if (nftType == NFTType.ERC721) {
+            require(amount == 1, "invalid ERC721 amount");
+            IERC721(collection).safeTransferFrom(msg.sender, address(this), tokenId);
+            require(IERC721(collection).ownerOf(tokenId) == address(this), "NFT not received");
+        } else {
+            require(amount > 0, "zero amount");
+            uint256 balanceBefore = IERC1155(collection).balanceOf(address(this), tokenId);
+            IERC1155(collection).safeTransferFrom(msg.sender, address(this), tokenId, amount, "");
+            require(IERC1155(collection).balanceOf(address(this), tokenId) >= balanceBefore + amount, "NFT not received");
+        }
+        bytes32 key = keccak256(abi.encode(collection, tokenId, nftType));
+        if (nfts.add(key)) {
+            nftDetails[key] = NFTAsset(collection, tokenId, nftType);
+        }
+        emit NFTToppedUp(collection, tokenId, nftType, amount);
+    }
+
+    /// @notice Number of unique NFT assets deposited through topUpNFT.
+    function getNFTsCount() external view returns (uint256) {
+        return nfts.length();
+    }
+
+    /// @notice Returns registered NFTs in first-deposit order, without a fixed page-size cap.
+    /// @dev Entries remain after transfers or burns. Read current ownership/balances separately.
+    function getNFTs(uint256 offset, uint256 limit) external view returns (NFTAsset[] memory page) {
+        uint256 count = nfts.length();
+        if (offset >= count || limit == 0) {
+            return new NFTAsset[](0);
+        }
+        uint256 remaining = count - offset;
+        uint256 length = limit < remaining ? limit : remaining;
+        page = new NFTAsset[](length);
+        for (uint256 i = 0; i < length; i++) {
+            page[i] = nftDetails[nfts.at(offset + i)];
+        }
+    }
+
+    /**
+     * @notice Returns the number of unique assets successfully deposited through topUpLegacy
+     * @dev Includes address(0) for native ETH. Entries remain after withdrawals or execution.
+     * Direct transfers and received NFTs do not register assets in this list.
+     */
+    function getTokensCount() external view returns (uint256) {
+        return tokens.length;
+    }
+
+    /**
+     * @notice Returns a page of deposited asset addresses in first-deposit order
+     * @param offset Zero-based starting index
+     * @param limit Maximum addresses to return, bounded by the remaining entries
+     * @return page Asset addresses; empty for a zero limit or an offset beyond the list
+     * @dev The list is append-only. Read actual balances separately; listed assets may be empty.
+     */
+    function getTokens(uint256 offset, uint256 limit) external view returns (address[] memory page) {
+        uint256 count = tokens.length;
+        if (offset >= count || limit == 0) {
+            return new address[](0);
+        }
+        uint256 remaining = count - offset;
+        uint256 length = limit < remaining ? limit : remaining;
+        page = new address[](length);
+        for (uint256 i = 0; i < length; i++) {
+            page[i] = tokens[offset + i];
+        }
+    }
+
+    /// @notice Adds public instructions or position details. Never store secrets here.
+    /// @return index Current array index; indexes can change after a deletion.
+    function addNote(string calldata note) external onlyOwner returns (uint256 index) {
+        require(bytes(note).length > 0, "empty note");
+        index = notes.length;
+        notes.push(note);
+        emit NoteAdded(index, note);
+    }
+
+    /// @notice Updates a note at its current index. Only the owner can edit notes.
+    function updateNote(uint256 index, string calldata note) external onlyOwner {
+        require(index < notes.length, "invalid index");
+        require(bytes(note).length > 0, "empty note");
+        notes[index] = note;
+        emit NoteUpdated(index, note);
+    }
+
+    /// @notice Removes a note by swapping in the last note. Refresh indexes after deletion.
+    /// @dev Deleted and edited text remains visible in blockchain history.
+    function deleteNote(uint256 index) external onlyOwner {
+        require(index < notes.length, "invalid index");
+        notes[index] = notes[notes.length - 1];
+        notes.pop();
+        emit NoteDeleted(index);
+    }
+
+    /// @notice Returns the current number of public notes.
+    function getNotesCount() external view returns (uint256) {
+        return notes.length;
+    }
+
+    /// @notice Returns public notes, readable before and after heir access time.
+    /// @dev No fixed page-size cap. Read pages at the same block; note indexes can change.
+    function getNotes(uint256 offset, uint256 limit) external view returns (string[] memory page) {
+        uint256 count = notes.length;
+        if (offset >= count || limit == 0) {
+            return new string[](0);
+        }
+        uint256 remaining = count - offset;
+        uint256 length = limit < remaining ? limit : remaining;
+        page = new string[](length);
+        for (uint256 i = 0; i < length; i++) {
+            page[i] = notes[offset + i];
+        }
     }
 
     /**

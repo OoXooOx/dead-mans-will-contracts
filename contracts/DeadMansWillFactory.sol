@@ -4,12 +4,14 @@ pragma solidity 0.8.29;
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 
 import "./Inheritance.sol";
 import "./Legacy.sol";
 
 contract DeadMansWillFactory is Ownable {
     using SafeERC20 for IERC20;
+    using EnumerableSet for EnumerableSet.AddressSet;
 
     address public feeToken;
     uint256 public creationFee;
@@ -18,6 +20,13 @@ contract DeadMansWillFactory is Ownable {
     mapping(address => address[]) private userContracts;
     mapping(address => uint256) public paidContractLimit;
     mapping(address => bool) public whitelist;
+
+    mapping(address => EnumerableSet.AddressSet) private heirWills;
+    // A nonzero entry also proves this factory created the calling will.
+    mapping(address => address) public registeredHeir;
+
+    event HeirWillRegistered(address indexed will, address indexed heir);
+    event HeirWillMoved(address indexed will, address indexed oldHeir, address indexed newHeir);
 
     event InheritanceCreated(address indexed user, address indexed will);
     event LegacyCreated(address indexed user, address indexed will);
@@ -90,6 +99,7 @@ contract DeadMansWillFactory is Ownable {
 
         address will = address(new Inheritance(msg.sender, _heir));
         userContracts[msg.sender].push(will);
+        _registerHeir(will, _heir);
 
         emit InheritanceCreated(msg.sender, will);
         return will;
@@ -106,6 +116,7 @@ contract DeadMansWillFactory is Ownable {
 
         address will = address(new Legacy(msg.sender, _heir, _heirAccessTime));
         userContracts[msg.sender].push(will);
+        _registerHeir(will, _heir);
 
         emit LegacyCreated(msg.sender, will);
         return will;
@@ -127,6 +138,51 @@ contract DeadMansWillFactory is Ownable {
      */
     function getUserContractsCount(address _user) external view returns (uint256) {
         return userContracts[_user].length;
+    }
+
+    /// @notice Number of factory-created wills currently assigned to an heir, of either type.
+    function getHeirWillsCount(address _heir) external view returns (uint256) {
+        return heirWills[_heir].length();
+    }
+
+    /// @notice Returns a page of wills currently assigned to an heir.
+    /// @dev Removal uses swap-and-pop, so order can change. Read all pages at one block.
+    function getHeirWills(address _heir, uint256 offset, uint256 limit) external view returns (address[] memory page) {
+        uint256 count = heirWills[_heir].length();
+        if (offset >= count || limit == 0) {
+            return new address[](0);
+        }
+        uint256 remaining = count - offset;
+        uint256 length = limit < remaining ? limit : remaining;
+        page = new address[](length);
+        for (uint256 i = 0; i < length; i++) {
+            page[i] = heirWills[_heir].at(offset + i);
+        }
+    }
+
+    /// @notice Synchronizes the calling will after its owner changes its heir.
+    /// @dev Only known children can call. Neither the will address nor the heir is caller-supplied.
+    function syncHeir() external {
+        address will = msg.sender;
+        address oldHeir = registeredHeir[will];
+        require(oldHeir != address(0), "unknown will");
+        (bool success, bytes memory response) = will.staticcall(
+            abi.encodeWithSignature("heir()")
+        );
+        require(success);
+        address newHeir = abi.decode(response, (address));
+
+        heirWills[oldHeir].remove(will);
+
+        registeredHeir[will] = newHeir;
+        heirWills[newHeir].add(will);
+        emit HeirWillMoved(will, oldHeir, newHeir);
+    }
+
+    function _registerHeir(address will, address _heir) private {
+        registeredHeir[will] = _heir;
+        heirWills[_heir].add(will);
+        emit HeirWillRegistered(will, _heir);
     }
 
     function _takeFeeAndCheckLimit(address _user) internal {
